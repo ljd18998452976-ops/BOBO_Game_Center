@@ -451,6 +451,16 @@
 .nursery-name{font-size:14px}.nursery-name b{padding:2px 6px}.nursery-meter{font-size:11px;padding:3px 9px 6px}.nursery-meter i{height:6px}
 }
 
+
+/* A near miss resolves back to sleeping without registering another move. */
+.br-wake{--br-react:1.25s}.br-peek,.br-settle,.br-yawn{--br-react:.74s}
+.br-settle .br-face{animation:brSettle .94s ease-in-out}
+.br-surprise-eyes,.br-surprise-sign,.br-open-mouth{opacity:0;animation:brBrief var(--br-react) both}
+:is(.br-wake,.br-peek,.br-settle) :is(.br-sleep-eyes,.br-sleep-sign),:is(.br-wake,.br-yawn) .br-normal-mouth{animation:brResume var(--br-react) both}
+@keyframes brBrief{0%,86%{opacity:1}100%{opacity:0}}
+@keyframes brResume{0%,86%{opacity:0}100%{opacity:1}}
+@keyframes brSettle{26%{transform:translateY(-12px) rotate(-3deg)}72%{transform:translateY(4px) rotate(2deg)}}
+@media(prefers-reduced-motion:reduce){.bear-world .br-grove *{animation-duration:.01ms!important;animation-iteration-count:1!important}}
 </style>
 </head>
 <body>
@@ -492,9 +502,9 @@
   const extraModes={};
   extraModes.bear = {
     icon:'🐻',name:'千万别吵醒大熊',tag:'偷点心 · 躲熊掌',metric:'拿到的点心',
-    hint:'点一份野餐点心。蜂蜜罐最响，拿到至少加 3 分。',
-    rules:['答对后选一样点心。每拿走一份，剩下的就更难拿。','草莓声音最小，蜂蜜罐最容易惊醒大熊，成功拿到蜂蜜至少加 3 分。','大熊醒来时本次得 0 分，之前的分数保留。大熊被惊醒或点心拿完后，野餐布会自动补满。'],
-    scene:()=>({taken:[],picnic:1,last:null}),
+    hint:'红灯也能拿！大熊可能翻个身又睡着，也可能在绿灯时突然醒来。',
+    rules:['答对后选一样点心。每次拿点心时，都会随机决定大熊会不会醒。','灯会随大熊的睡眠深浅随机变化。绿灯时也可能醒，红灯时也可能继续睡，甚至变回绿灯。','草莓最轻，蜂蜜罐最响。成功拿到蜂蜜至少加 3 分。','大熊醒来时本次得 0 分，之前的分数保留。大熊醒来或点心拿完后，自动换新的一桌。'],
+    scene:()=>({taken:[],picnic:1,alertness:0,last:null}),
     player:()=>({snacks:0}),
     value:g=>g.snacks,
     food:[
@@ -507,16 +517,23 @@
     act(s,g,p,i,action){
       if(!/^[0-4]$/.test(action))return null;
       const id=Number(action);if(s.taken.includes(id))return null;
-      const [name,,risk]=this.food[id],wake=Math.random()<risk+.095*s.taken.length;
+      // The colour is a hint about this draw, independent of the number of plates left.
+      const [name,,risk]=this.food[id],previous=s.alertness;
+      const wake=Math.random()<risk+[0,.015,.04,.075,.10][previous];
       let points=0,full=false;
       if(!wake){
-        points=Math.max(id===4?3:1,rollPoints());g.snacks++;
         s.taken.push(id);full=s.taken.length===this.food.length;
+        if(!full){
+          const chance=Math.random();
+          s.alertness=chance<.20?0:chance<.45?1:chance<.69?2:chance<.87?3:4;
+        }
+        points=Math.max(id===4?3:1,rollPoints());g.snacks++;
       }
-      if(wake||full){s.taken=[];s.picnic++}
-      const mood=wake?'wake':full?'full':s.taken.length===4?'peek':shuffle(['roll','yawn','nap'])[0];
+      if(wake||full){s.taken=[];s.picnic++;s.alertness=0}
+      const settled=previous>=3&&s.alertness<2;
+      const mood=wake?'wake':full?'full':settled?'settle':['nap','nap','yawn','roll','peek'][s.alertness];
       s.last={id,mood,actor:i};
-      const line={wake:'糟啦！大熊醒了！',full:'整桌点心都拿到了！',peek:'它悄悄睁了一只眼！',roll:'大熊翻了个身……',yawn:'大熊打了个哈欠……',nap:'嘘！大熊还在睡。'};
+      const line={wake:'糟啦！大熊醒了！',full:'整桌拿完，它还在睡！',peek:'眯了一眼，又睡着了！',roll:'只翻了个身，没醒！',yawn:'大熊打了个哈欠……',nap:previous>=3?'好险！大熊没醒！':'嘘！大熊还在睡。',settle:'呼……又睡沉了！'};
       return {points,card:name,headline:line[mood],detail:wake?'熊掌一挥，点心又放回去了！':(id===4?'拿到金色蜂蜜！':'悄悄拿到'+name+'！')+' 你已收集 '+g.snacks+' 份点心',win:full,trap:wake,delay:wake?1080:800};
     },
     render(s,g,p,i,move){
@@ -551,18 +568,19 @@
                 <circle cx="406" cy="105" r="20" fill="#fff4d4" stroke="#af9162"/>
                 <path d="M171 78Q259 50 354 72Q373 79 361 100Q355 108 337 102Q262 82 177 107Q146 109 171 78Z" fill="#fff4d4" stroke="#af9162"/>
                 <g stroke="none"><ellipse cx="184" cy="177" rx="19" ry="10" fill="#f29171"/><ellipse cx="348" cy="177" rx="19" ry="10" fill="#f29171"/>
-                ${eye(215,awake||mood==='peek')}${eye(317,awake)}
+                <g class="br-sleep-eyes">${eye(215,false)}${eye(317,false)}</g>
+                ${awake||mood==='peek'||mood==='settle'?`<g class="br-surprise-eyes">${eye(215,true)}${eye(317,awake)}</g>`:''}
                 <ellipse cx="266" cy="188" rx="58" ry="42" fill="#ffe8bc"/>
                 <path d="M245 170C239 150 296 150 286 170Q265 199 245 170Z" fill="#533330"/><ellipse cx="257" cy="164" rx="7" ry="3" fill="#fff4de" opacity=".6"/>
-                ${awake||mood==='yawn'?'<ellipse cx="266" cy="202" rx="17" ry="18" fill="#622f2e"/><ellipse cx="266" cy="212" rx="11" ry="7" fill="#f18e8b"/>':'<path d="M266 179V191Q253 207 240 194M266 191Q278 205 290 194" stroke="#633731" stroke-width="5" fill="none" stroke-linecap="round"/>'}</g>
+                <g class="br-normal-mouth"><path d="M266 179V191Q253 207 240 194M266 191Q278 205 290 194" stroke="#633731" stroke-width="5" fill="none" stroke-linecap="round"/></g>${awake||mood==='yawn'?'<g class="br-open-mouth"><ellipse cx="266" cy="202" rx="17" ry="18" fill="#622f2e"/><ellipse cx="266" cy="212" rx="11" ry="7" fill="#f18e8b"/></g>':''}</g>
               </g>
               <ellipse cx="185" cy="250" rx="61" ry="30" fill="#cb7941"/>
               <g class="br-paw"><ellipse cx="339" cy="248" rx="63" ry="34" fill="#ca7549"/><path d="M308 252l-5 13M326 258l-4 14M345 257l-2 13" stroke="#9d503b" stroke-width="5" stroke-linecap="round"/></g>
             </g>
-            <g class="br-zz" font-family="system-ui" font-weight="900" fill="${awake?'#df593f':'#457b74'}" stroke="#fffee6" stroke-width="7" paint-order="stroke"><text x="76" y="122" font-size="37">${awake?'!':'z'}</text><text x="105" y="85" font-size="57">${awake?'!':'Z'}</text></g>
+            <g class="br-zz" font-family="system-ui" font-weight="900" fill="#457b74" stroke="#fffee6" stroke-width="7" paint-order="stroke"><g class="br-sleep-sign"><text x="76" y="122" font-size="37">z</text><text x="105" y="85" font-size="57">Z</text></g>${awake||mood==='peek'||mood==='settle'?'<text x="79" y="106" class="br-surprise-sign" fill="#c75236" font-size="54">'+(awake?'!!':'?')+'</text>':''}</g>
             ${awake?`<g class="br-fly"><circle cx="414" cy="249" r="34" fill="${actor.color}" stroke="#fff" stroke-width="5"/><text x="414" y="260" text-anchor="middle" font-size="33" font-weight="900" fill="#fff">${safe(Array.from(actor.name)[0])}</text></g>`:''}
           </svg>
-          <div class="br-status"><span>第 ${s.picnic} 桌</span><b>${['睡得正香','轻手轻脚','小心一点','快醒啦','屏住呼吸'][s.taken.length]}</b><div>${[0,1,2,3,4].map(n=>`<i class="${n<=s.taken.length?'br-lit':''}"></i>`).join('')}</div></div>
+          <div class="br-status"><span>第 ${s.picnic} 桌</span><b>${['睡得正香','呼噜呼噜','像在做梦','翻了个身','眼皮动了'][s.alertness]}</b><div>${[0,1,2,3,4].map(n=>`<i class="${n<=s.alertness?'br-lit':''}"></i>`).join('')}</div></div>
           <div class="br-bag"><b>${safe(p.name)}</b>已拿 ${g.snacks} 份</div>
         </div>
         <div class="br-cloth">${plates}</div>
